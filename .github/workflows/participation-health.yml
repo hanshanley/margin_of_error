@@ -23,7 +23,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: hanshanley/voter-participation
-          ref: e05f1ade60325fa9fa0c5467416260490b6eb125
+          ref: b399c3a3a5da7670c636f23c3bf34532d183dc03
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: scripts/automatic_health.py
