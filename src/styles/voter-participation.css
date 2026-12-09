@@ -151,6 +151,8 @@ html:not(.js) .methods-archive:has(:target) { display: block; }
 .civic-group-table tbody th { font: 400 1.1rem/1.4 var(--serif); }
 .civic-group-table .civic-group-estimate { font: .95rem/1.4 var(--sans); }
 .civic-group-value { display: block; margin-bottom: .55rem; text-align: right; font-weight: 500; font-variant-numeric: tabular-nums; }
+.civic-group-table .group-source-support { margin: .4rem 0 0; color: var(--muted); font: .85rem/1.5 var(--sans); }
+.civic-group-estimate .group-source-support { text-align: right; }
 .civic-group-estimate .count-track { display: block; }
 .civic-group-table .civic-group-estimate, .civic-group-table thead th:last-child { padding-right: 0; }
 .civic-group-withheld { border-top: 1px solid var(--rule); margin-top: 1.5rem; padding-top: .75rem; font: .8rem/1.65 var(--sans); color: var(--muted); }

@@ -10,6 +10,7 @@ import { installLouisianaNativeGroups } from "./participation-louisiana-native-g
 import { rings, boundsFor, conicProjection, projectFeatures } from "./participation-map-projection.js";
 import { demographicStates, demographicSource, demographicGroups, loadDemographics, demographicRows } from "./participation-state-demographics.js";
 import { civicStateSource, civicDimensions, loadCivicStates, civicStateRows, civicGroupOptions } from "./participation-civic-state-demographics.js";
+import { nationwideSource, nationwideDimensions, loadNationwide, nationwideRows, renderNationwide } from "./participation-nationwide-demographics.js";
 import { countFill, precinctSelectionYears } from "./participation-geography.js";
 import { loadCountySubsets, subsetMarginLabel, subsetColorValue } from "./participation-county-subsets.js";
 import { updateUfTurnoutTable } from "./participation-uf-turnout-table.js";
@@ -107,11 +108,16 @@ const stateDemographicView = () => state.view === "national" && !isProvisional()
   && $("demographic-state").value && $("demographic-state").value !== "US";
 let demographicsPromise;
 let civicStatesPromise, civicStatesData, civicModelInitialized = false;
+let nationwidePromise, nationwideData, nationwideInitialized = false;
+const nationwideModelView = () => state.view === "national" && isProvisional() && $("mode").value === "nationwide_model";
+const nationwideHistoryView = () => state.view === "national" && !isProvisional()
+  && (["religion", "income"].includes($("dimension").value)
+    || $("demographic-state").value !== "US" && ["2018", "2020"].includes($("year").value));
 const civicModelView = () => state.view === "national" && isProvisional() && $("mode").value === "civic_model";
 const modeLabels = { available: "Nationwide turnout estimates + official counts",
   uf_vep: "Turnout · eligible population (UF)", uf_vap: "Turnout · voting-age population (UF)",
   official: "Official administrative ballots · partial coverage", in_person_early: "In-person early voting", mail_returned: "Returned mail ballots",
-  civic_model: "Civic · modeled participation" };
+  civic_model: "Civic · modeled participation", nationwide_model: "Nationwide · conditional estimates" };
 const currentDimension = () => ({ sex: "gender", age: "age_range" }[$("dimension").value] || $("dimension").value);
 const unique = items => [...new Set(items)];
 const ufMode = () => isProvisional() && state.view === "states"
@@ -2152,8 +2158,9 @@ function syncURL() {
       ...(isProvisional() ? ["mode"] : [])])
       if ($(id).value) url.searchParams.set(id, $(id).value);
   }
-  if (state.view === "national" && isProvisional()) url.searchParams.set("countState", state.countState);
-  if (stateDemographicView()) url.searchParams.set("demographic-state", $("demographic-state").value);
+  if (state.view === "national" && isProvisional() && !nationwideModelView()) url.searchParams.set("countState", state.countState);
+  if (stateDemographicView() || nationwideModelView() || nationwideHistoryView())
+    url.searchParams.set("demographic-state", $("demographic-state").value);
   if (state.view === "states") url.searchParams.set("state", state.selectedState);
   if (state.view === "precincts") {
     url.searchParams.set("state", state.selectedState);
@@ -2194,13 +2201,18 @@ function configure(preferred = viewSelection()) {
     rows = state.view === "states"
       ? state.states.filter(row => row.denominator === $("basis").value && row.turnout_pct != null)
       : state.national.filter(row => row.denominator === $("basis").value && row.turnout_pct != null);
-    years = state.view === "national" && $("demographic-state").value !== "US"
-      ? [2024, 2022] : unique([...rows.map(row => row.year), 2026]).sort((a, b) => b - a);
+    const dimension = preferred.dimension || $("dimension").value;
+    years = state.view === "national" && ["religion", "income"].includes(dimension)
+      ? dimension === "religion" ? [2026,2024,2022,2020,2018,2016,2014,2012,2010,2008] : [2026,2024,2022,2020]
+      : state.view === "national" && $("demographic-state").value !== "US"
+        ? [2026,2024,2022,2020,2018] : unique([...rows.map(row => row.year), 2026]).sort((a, b) => b - a);
   }
   const requestedYear = (precincts && params.get("view") === "precincts" && !state.initialized
     ? params.get("year") : "") || preferred.year
     || (state.view === "national" && !params.has("year") ? "2024" : String(years[0] ?? ""));
-  options($("year"), years.map(year => [String(year), String(year)]), requestedYear);
+  const availableYear = state.view === "national" && requestedYear !== "2026"
+    && !years.map(String).includes(requestedYear) ? String(years.find(year => year !== 2026) ?? requestedYear) : requestedYear;
+  options($("year"), years.map(year => [String(year), String(year)]), availableYear);
   if (precincts && requestedYear && requestedYear !== $("year").value)
     state.precinctControlNote += `${state.precinctControlNote ? " " : ""}No loaded ${requestedYear} precinct layer for ${state.selectedState}; showing ${$("year").value}. Other years' boundaries are not substituted.`;
   if (precincts) {
@@ -2216,22 +2228,27 @@ function configure(preferred = viewSelection()) {
     ? [["overall", "All registered voters"], ["race", "Race"], ["ethnicity", "Ethnicity"], ["sex", "Sex"], ["age", "Age"]]
     : precincts ? [["overall", "All available reporting units"]]
       : [["overall", "Overall"], ["race", "Race / ethnicity"], ["age", "Age"], ["sex", "Sex"], ["education", "Education"],
-      ...($("year").value === "2026" ? [["ethnicity", "Ethnicity"]] : [])], preferred.dimension);
+      ...($("year").value === "2026" ? [["ethnicity", "Ethnicity"]] : []),
+      ...(state.view === "national" ? [["religion", "Religious affiliation"], ["income", "Family income"]] : [])], preferred.dimension);
   const provisional = isProvisional();
-  options($("mode"), Object.entries(modeLabels).filter(([mode]) => mode === "civic_model"
+  options($("mode"), Object.entries(modeLabels).filter(([mode]) => ["civic_model", "nationwide_model"].includes(mode)
     ? state.view === "national" : state.view !== "national"
       || !["official", "available", "uf_vep", "uf_vap"].includes(mode)),
-    precincts ? "official" : preferred.mode || (state.view === "national" && provisional ? "civic_model" : undefined));
+    precincts ? "official" : preferred.mode || (state.view === "national" && provisional ? "nationwide_model" : undefined));
   if (civicModelView()) options($("dimension"), civicDimensions, preferred.dimension);
+  if (nationwideModelView()) options($("dimension"), nationwideDimensions, preferred.dimension);
+  if (state.view === "national" && provisional)
+    $("dimension-label").before($("mode-label"));
+  else $("atlas-options-controls").append($("mode-label"));
   configureGroups(preferred.group);
   for (const [id, visible] of [
     ["state-label", state.view === "states"], ["precinct-state-label", precincts],
     ["precinct-layer-label", precincts],
-    ["current-state-label", state.view === "national" && provisional],
-    ["demographic-state-label", state.view === "national" && !provisional],
+    ["current-state-label", state.view === "national" && provisional && !nationwideModelView()],
+    ["demographic-state-label", state.view === "national" && (!provisional || nationwideModelView())],
     ["mode-label", provisional && state.view !== "precincts"],
     ["county-label", precincts], ["precinct-search-label", precincts],
-    ["basis-label", !precincts && !provisional], ["minimum-label", ncParticipation],
+    ["basis-label", !precincts && !provisional && !nationwideHistoryView()], ["minimum-label", ncParticipation],
     ["dimension-label", state.view === "national" || ncParticipation],
     ["group-label", state.view === "national" || ncParticipation],
     ["map-color-label", state.view === "states"], ["map-level-label", state.view === "states"],
@@ -2247,6 +2264,11 @@ function configureGroups(preferred = $("group").value) {
       .filter(row => row.dimension === dimension).map(row => row.group));
   } else if (state.view === "precincts") {
     groups = ["All available reporting units"];
+  } else if (nationwideModelView() || nationwideHistoryView()) {
+    const choices = nationwideData ? nationwideRows(nationwideData, $("demographic-state").value,
+      dimension, Number($("year").value)).map(row => [row.group_code, row.group]) : [];
+    options($("group"), [["All groups", "All groups"], ...choices], preferred);
+    return;
   } else if (civicModelView()) {
     const choices = civicStatesData ? civicGroupOptions(civicStatesData, dimension) : [];
     options($("group"), [["All groups", "All groups"], ...choices], preferred);
@@ -2505,6 +2527,7 @@ function nationalRows(dimension, basis, group) {
   return group && group !== "All groups" ? rows.filter(row => row.series === group) : rows;
 }
 function nationalView() {
+  if (nationwideModelView() || nationwideHistoryView()) return nationwideGroupsView(state.generation);
   if (civicModelView()) return civicStateModelView(state.generation);
   if (isProvisional()) { provisionalGroupsView(); return; }
   if (stateDemographicView()) return stateDemographicsView(state.generation);
@@ -2695,6 +2718,42 @@ function provisionalGroupsView() {
   note(state.currentError || (rows.length ? "Group definitions differ across states. Counts do not cover the full election and must not be pooled into a national turnout rate." : ""));
   setTable(rows, [["state", "State"], ["mode", "Voting mode"], ["group", "Group"],
     ["ballots", "Ballots reported"], ["source_date", "Source date"], ["status", "Status"], ["quality", "Notes"]]);
+}
+async function nationwideGroupsView(generation) {
+  const code=$("demographic-state").value, dimension=$("dimension").value, year=Number($("year").value);
+  const group=$("group").value, model=year===2026;
+  header(model ? "2026 · Conditional research, not measured turnout" : `${year} · Source-reported survey voting`,
+    `${$("dimension").selectedOptions[0].textContent} · ${code === "US" ? "United States" : stateName(code)}`,
+    model ? "Within-group voting scenarios for every state and D.C.; U.S. is the sum of those state models."
+      : "Historical presidential and midterm source descriptions, with nonresponse and sample support retained.",
+    model ? "Assumed frozen 2024 citizen reference; these percentages are not party choice, switching or measured staying home."
+      : "Source-specific categories and survey frames, not a harmonized individual cohort.");
+  $("map-tools").hidden=true;$("map-help").hidden=true;state.map=null;state.mapPaths=[];$("key").replaceChildren();
+  $("selection-panel").replaceChildren(html("h3","",model ? "Frozen December 9 research snapshot" : "Read the denominator"),
+    html("p","selection-note",model
+      ? "All six dimensions use the same declared calibration procedure. Sparse public source cells borrow national patterns explicitly; no private withheld Civic cells are reconstructed."
+      : "Voting percentages use each group's full survey weight, including unknown voting responses. Sex is not interchangeable with gender; family income is not household income."));
+  $("visualization").replaceChildren(html("p","empty","Loading checksum-verified nationwide evidence…"));
+  setTable([], [["group","Group"],["rate","Within-group percentage"]]);
+  try {
+    nationwidePromise ||= loadNationwide();nationwideData=await nationwidePromise;
+    if (generation !== state.generation || !(nationwideModelView() || nationwideHistoryView())) return;
+    configureGroups(!nationwideInitialized ? params.get("group") || group : group);nationwideInitialized=true;
+    const rows=renderNationwide(nationwideData,{code,dimension,year,group:$("group").value,
+      element:$("visualization"),node:html});
+    note(model ? "Assumption sensitivity is not a confidence interval. Group population denominators are not independently validated; no county or precinct allocation."
+      : "Small source samples are shown as descriptions, not precise state population rates. An empty source cell is not zero turnout.");
+    setTable(rows, [["group","Group"],[model ? "conditional_voting_pct" : "source_positive_pct",model ? "Conditional voting (%)" : "Source-reported voting (%)"],
+      [model ? "reference_source_cases" : "source_cases","Source respondents"],
+      [model ? "sensitivity_min_pct" : "unknown_pct",model ? "Scenario minimum (%)" : "Unknown voting response (%)"],
+      ...(model ? [["sensitivity_max_pct","Scenario maximum (%)"],["exact_feasible_min_pct","Feasible minimum (%)"],["exact_feasible_max_pct","Feasible maximum (%)"]] : [])]);
+  } catch (error) {
+    nationwidePromise=undefined;
+    if (generation !== state.generation) return;
+    const link=html("a","source-link","Complete nationwide data and methods on GitHub");link.href=nationwideSource.page;
+    $("visualization").replaceChildren(html("p","empty","Nationwide evidence could not be verified. No older source or zero is substituted; change selection to retry."),link);
+    note(String(error.message || error));
+  }
 }
 async function civicStateModelView(generation) {
   const code = state.countState, dimension = $("dimension").value, group = $("group").value;
@@ -4193,7 +4252,12 @@ async function main() {
     });
   $("basis").addEventListener("change", () => { configure(); render(); });
   $("dimension").addEventListener("change", () => { configure(); render(); });
-  $("year").addEventListener("change", () => { configure(); render(); });
+  $("year").addEventListener("change", () => {
+    const preferred = viewSelection();
+    if (state.view === "national" && isProvisional())
+      preferred.mode = "nationwide_model";
+    configure(preferred); render();
+  });
   $("group").addEventListener("change", () => { configure(); render(); });
   $("demographic-state").addEventListener("change", () => { configure(); render(); });
   $("mode").addEventListener("change", () => { configure(); render(); });
@@ -4284,7 +4348,9 @@ async function main() {
   state.countState = $("current-state-select").value || "GA";
   for (const id of ["basis", "map-color", "map-level"])
     if ([...$(id).options].some(o => o.value === params.get(id))) $(id).value = params.get(id);
-  configure();
+  configure({ ...viewSelection(), ...(params.has("year") ? { year: params.get("year") } : {}),
+    ...(params.has("dimension") ? { dimension: params.get("dimension") } : {}),
+    ...(params.has("mode") ? { mode: params.get("mode") } : {}) });
   if ([...$("year").options].some(o => o.value === params.get("year"))) $("year").value = params.get("year");
   configure();
   for (const id of ["mode"])
