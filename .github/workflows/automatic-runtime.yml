@@ -53,7 +53,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: hanshanley/voter-participation
-          ref: e4bea56bf9bc522d0d72810896282d8bef0e5574
+          ref: 6ef3f4bbe6b62377c5bfe8a5120c17d543689b52
           path: research-source
           persist-credentials: false
           sparse-checkout-cone-mode: false
